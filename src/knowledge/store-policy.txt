@@ -1,0 +1,19 @@
+STORE POLICY
+
+RETURNS
+Customers can return products within 30 days of purchase.
+Products must be unused and in their original packaging.
+A receipt or order number is required.
+
+REFUNDS
+Approved refunds are processed within 5-7 business days.
+Refunds are issued to the original payment method.
+
+SHIPPING
+Standard shipping takes 3-5 business days.
+Express shipping takes 1-2 business days.
+Shipping delays may occur during holidays.
+
+CANCELLATIONS
+Orders can be cancelled before they are shipped.
+After shipping, customers must use the return process.

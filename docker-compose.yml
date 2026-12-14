@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:17
+    container_name: ai-support-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ai_support
+      POSTGRES_USER: aiuser
+      POSTGRES_PASSWORD: local_dev_password
+    ports:
+      - '5434:5432'
+    volumes:
+      - ai-support-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U aiuser -d ai_support']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  ai-support-postgres-data:

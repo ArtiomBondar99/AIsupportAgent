@@ -18,4 +18,11 @@ export class KnowledgeController {
 
     return { results };
   }
+
+
+  @Post('index')
+  async index() {
+    return this.searchService.indexDocument();
+  }
+
 }

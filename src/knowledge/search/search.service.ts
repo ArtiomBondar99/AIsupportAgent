@@ -1,81 +1,89 @@
 
-import { Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+} from '@nestjs/common';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { PrismaService } from '../../prisma/prisma.service.js';
 import { KnowledgeService } from '../knowledge.service.js';
 import { EmbeddingService } from '../embedding/embedding.service.js';
 
-interface IndexedChunk {
-  text: string;
-  embedding: number[];
+export interface SearchResult {
+  content: string;
+  source: string;
+  score: number;
 }
 
 @Injectable()
 export class SearchService {
-  private chunks: IndexedChunk[] = [];
-  private indexPromise?: Promise<void>;
-
   constructor(
+    private readonly prisma: PrismaService,
     private readonly knowledge: KnowledgeService,
     private readonly embedding: EmbeddingService,
   ) { }
 
-  private async buildIndex(): Promise<void> {
+  async indexDocument(): Promise<{ indexed: number }> {
     // store-policy.txt sits in src/knowledge/, one folder up from this file
     // (and in dist/knowledge/ after a build, copied by the assets setting in nest-cli.json).
     const filePath = join(import.meta.dirname, '..', 'store-policy.txt');
 
     const text = await readFile(filePath, 'utf8');
-
     const chunks = this.knowledge.chunkText(text, 35, 5);
 
-    const indexed: IndexedChunk[] = [];
+    for (let i = 0; i < chunks.length; i++) {
+      const content = chunks[i];
+      const embedding = await this.embedding.embed(content);
 
-    for (const chunk of chunks) {
-      const vector = await this.embedding.embed(chunk);
+      if (embedding.length !== 768) {
+        throw new Error('Expected 768 embedding dimensions');
+      }
 
-      indexed.push({
-        text: chunk,
-        embedding: vector,
-      });
+      const vector = `[${embedding.join(',')}]`;
+
+      await this.prisma.$executeRaw`
+        INSERT INTO "KnowledgeChunk"
+          ("source", "chunkIndex", "content", "embedding")
+        VALUES (
+          'store-policy.txt',
+          ${i},
+          ${content},
+          ${vector}::vector
+        )
+        ON CONFLICT ("source", "chunkIndex")
+        DO UPDATE SET
+          "content" = EXCLUDED."content",
+          "embedding" = EXCLUDED."embedding"
+      `;
     }
 
-    this.chunks = indexed;
+    return { indexed: chunks.length };
   }
 
-  private async ensureIndex(): Promise<void> {
-    if (!this.indexPromise) {
-      this.indexPromise = this.buildIndex();
-    }
-
-    try {
-      await this.indexPromise;
-    } catch (error) {
-      this.indexPromise = undefined;
-      throw error;
-    }
-  }
-
-  async search(question: string, limit = 3) {
+  async search(question: string, limit = 3): Promise<SearchResult[]> {
     if (!question.trim()) {
-      throw new Error('Question cannot be empty');
+      throw new BadRequestException('Question cannot be empty');
     }
 
-    await this.ensureIndex();
+    const embedding = await this.embedding.embed(question);
 
-    const questionVector = await this.embedding.embed(question);
+    if (embedding.length !== 768) {
+      throw new Error('Expected 768 embedding dimensions');
+    }
 
-    const results = this.chunks.map((chunk) => ({
-      text: chunk.text,
-      score: this.embedding.cosineSimilarity(
-        questionVector,
-        chunk.embedding,
-      ),
-    }));
+    const vector = `[${embedding.join(',')}]`;
+    const safeLimit = Math.max(1, Math.min(10, Math.trunc(limit)));
 
-    return results
-      .sort((a, b) => b.score - a.score)
-      .slice(0, limit);
+    return this.prisma.$queryRaw<SearchResult[]>`
+      SELECT
+        "content",
+        "source",
+        1 - ("embedding" <=> ${vector}::vector)
+          AS "score"
+      FROM "KnowledgeChunk"
+      ORDER BY "embedding" <=> ${vector}::vector
+      LIMIT ${safeLimit}
+    `;
   }
 }
